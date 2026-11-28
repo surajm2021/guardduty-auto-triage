@@ -1,0 +1,115 @@
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+data "aws_partition" "current" {}
+
+locals {
+  account_id        = data.aws_caller_identity.current.account_id
+  ssm_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.name}:${local.account_id}:parameter/${trimprefix(var.slack_webhook_parameter, "/")}"
+}
+
+# The function only needs the standard library and the runtime's boto3,
+# so the package is just the src/ directory.
+data "archive_file" "lambda" {
+  type        = "zip"
+  source_dir  = "${path.module}/../src"
+  output_path = "${path.module}/build/lambda.zip"
+}
+
+resource "aws_cloudwatch_log_group" "lambda" {
+  name              = "/aws/lambda/${var.name}"
+  retention_in_days = var.log_retention_days
+}
+
+data "aws_iam_policy_document" "assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "lambda" {
+  name               = var.name
+  assume_role_policy = data.aws_iam_policy_document.assume.json
+}
+
+data "aws_iam_policy_document" "lambda" {
+  statement {
+    sid       = "WriteLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.lambda.arn}:*"]
+  }
+
+  statement {
+    sid       = "ReadWebhook"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.ssm_parameter_arn]
+  }
+
+  dynamic "statement" {
+    for_each = var.webhook_kms_key_arn == null ? [] : [var.webhook_kms_key_arn]
+
+    content {
+      sid       = "DecryptWebhook"
+      actions   = ["kms:Decrypt"]
+      resources = [statement.value]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "lambda" {
+  name   = "${var.name}-permissions"
+  role   = aws_iam_role.lambda.id
+  policy = data.aws_iam_policy_document.lambda.json
+}
+
+resource "aws_lambda_function" "triage" {
+  function_name    = var.name
+  description      = "Triage GuardDuty findings and notify Slack"
+  role             = aws_iam_role.lambda.arn
+  runtime          = "python3.12"
+  handler          = "triage.handler.lambda_handler"
+  architectures    = ["arm64"]
+  filename         = data.archive_file.lambda.output_path
+  source_code_hash = data.archive_file.lambda.output_base64sha256
+  timeout          = 30
+  memory_size      = 128
+
+  environment {
+    variables = {
+      SLACK_WEBHOOK_PARAMETER = var.slack_webhook_parameter
+      MIN_SEVERITY            = tostring(var.min_severity)
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
+}
+
+resource "aws_cloudwatch_event_rule" "findings" {
+  name        = var.name
+  description = "GuardDuty findings with severity >= ${var.min_severity}"
+
+  event_pattern = jsonencode({
+    source        = ["aws.guardduty"]
+    "detail-type" = ["GuardDuty Finding"]
+    detail = {
+      severity = [{ numeric = [">=", var.min_severity] }]
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "lambda" {
+  rule = aws_cloudwatch_event_rule.findings.name
+  arn  = aws_lambda_function.triage.arn
+}
+
+resource "aws_lambda_permission" "events" {
+  statement_id  = "AllowEventBridgeInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.triage.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.findings.arn
+}

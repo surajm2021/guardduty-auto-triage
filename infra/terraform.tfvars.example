@@ -1,0 +1,7 @@
+slack_webhook_parameter = "/security/slack-webhook"
+min_severity            = 4
+
+tags = {
+  Project = "guardduty-auto-triage"
+  Owner   = "security"
+}

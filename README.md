@@ -25,6 +25,26 @@ and a link straight to the finding in the console.
 
 Slack rate limits (HTTP 429) and 5xx errors are retried with backoff, honouring `Retry-After`.
 
+## Deploy
+
+The `infra/` directory is a small Terraform root module: an EventBridge rule that matches
+GuardDuty findings at or above `min_severity`, the Lambda function, its IAM role and a log group.
+
+```bash
+# store the webhook once
+aws ssm put-parameter --name /security/slack-webhook --type SecureString \
+  --value 'https://hooks.slack.com/services/...'
+
+cd infra
+cp terraform.tfvars.example terraform.tfvars
+terraform init
+terraform apply
+```
+
+Deploy it in each region where GuardDuty is enabled, or in the delegated administrator account
+if you aggregate findings there. The role can only write its own logs and read the one SSM
+parameter (plus `kms:Decrypt` on `webhook_kms_key_arn` if you use a customer managed key).
+
 ## Layout
 
 ```
@@ -33,6 +53,7 @@ src/triage/
   slack.py     # Block Kit message
   delivery.py  # webhook lookup (env or SSM) and POST with retries
   handler.py   # Lambda entry point (triage.handler.lambda_handler)
+infra/         # Terraform: EventBridge rule, Lambda, IAM, logs
 tests/
   fixtures/    # sample GuardDuty events
 ```
