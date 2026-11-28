@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guardduty-auto-triage"
+version = "0.1.0"
+description = "Triage GuardDuty findings from EventBridge in a Lambda function."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+authors = [{ name = "Suraj Shinare" }]
+# The Lambda itself only uses the standard library and the boto3 bundled with the runtime.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "boto3>=1.34", "moto[ec2,ssm]>=5", "ruff>=0.5"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

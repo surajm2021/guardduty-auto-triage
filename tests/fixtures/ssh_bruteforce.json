@@ -1,0 +1,43 @@
+{
+  "version": "0",
+  "id": "c8c4daa7-a20c-2f03-0070-b7393dd542ad",
+  "detail-type": "GuardDuty Finding",
+  "source": "aws.guardduty",
+  "account": "123456789012",
+  "time": "2026-11-21T08:12:45Z",
+  "region": "eu-west-1",
+  "resources": [],
+  "detail": {
+    "schemaVersion": "2.0",
+    "accountId": "123456789012",
+    "region": "eu-west-1",
+    "partition": "aws",
+    "id": "a2c5f3b1e9d84a7b9c1e6f0d2b3a4c5d",
+    "arn": "arn:aws:guardduty:eu-west-1:123456789012:detector/12abc34d567e8fa901bc2d34e56789f0/finding/a2c5f3b1e9d84a7b9c1e6f0d2b3a4c5d",
+    "type": "UnauthorizedAccess:EC2/SSHBruteForce",
+    "resource": {
+      "resourceType": "Instance",
+      "instanceDetails": {
+        "instanceId": "i-0abc123def4567890",
+        "instanceType": "t3.medium",
+        "availabilityZone": "eu-west-1b",
+        "networkInterfaces": [
+          {"vpcId": "vpc-0123456789abcdef0", "subnetId": "subnet-0123456789abcdef0"}
+        ]
+      }
+    },
+    "service": {
+      "serviceName": "guardduty",
+      "detectorId": "12abc34d567e8fa901bc2d34e56789f0",
+      "count": 14,
+      "archived": false,
+      "eventFirstSeen": "2026-11-21T07:40:02Z",
+      "eventLastSeen": "2026-11-21T08:11:57Z"
+    },
+    "severity": 5,
+    "createdAt": "2026-11-21T07:52:31.112Z",
+    "updatedAt": "2026-11-21T08:12:10.448Z",
+    "title": "198.51.100.23 is performing SSH brute force attacks against i-0abc123def4567890.",
+    "description": "198.51.100.23 is performing SSH brute force attacks against i-0abc123def4567890. Brute force attacks are used to gain unauthorized access to your instance by guessing the SSH password."
+  }
+}
