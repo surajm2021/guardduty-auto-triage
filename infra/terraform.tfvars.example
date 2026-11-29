@@ -2,6 +2,17 @@ slack_webhook_parameter = "/security/slack-webhook"
 min_severity            = 4
 isolation_mode          = "dry-run"
 
+route_webhook_parameters = ["/security/slack-critical"]
+
+triage_rules = {
+  suppress = [
+    { types = ["Recon:EC2/PortProbeUnprotectedPort"], max_severity = 5 }
+  ]
+  routes = [
+    { name = "critical", min_severity = 7, webhook_parameter = "/security/slack-critical" }
+  ]
+}
+
 tags = {
   Project = "guardduty-auto-triage"
   Owner   = "security"

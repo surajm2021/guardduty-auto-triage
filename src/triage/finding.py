@@ -1,6 +1,6 @@
 """Parse the GuardDuty finding carried in an EventBridge event."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 # GuardDuty severity bands (https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_findings-severity.html)
@@ -32,6 +32,7 @@ class Finding:
     resource_id: str
     count: int
     updated_at: str
+    resource_tags: dict = field(default_factory=dict, compare=False, hash=False)
 
     @property
     def label(self) -> str:
@@ -78,4 +79,11 @@ def parse_event(event: dict) -> Finding:
         resource_id=_resource_id(resource),
         count=int(d.get("service", {}).get("count", 1)),
         updated_at=d.get("updatedAt", ""),
+        resource_tags=_resource_tags(resource),
     )
+
+
+def _resource_tags(resource: dict) -> dict:
+    """GuardDuty reports instance tags as [{"key": ..., "value": ...}]."""
+    tags = resource.get("instanceDetails", {}).get("tags") or []
+    return {t.get("key", ""): t.get("value", "") for t in tags if t.get("key")}

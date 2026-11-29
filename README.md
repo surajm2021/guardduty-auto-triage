@@ -26,8 +26,25 @@ and a link straight to the finding in the console.
 | `MIN_SEVERITY` | Only notify at or above this score. Default `4.0` (Medium and up) |
 | `ISOLATION_MODE` | `off`, `dry-run` (default) or `enforce`; see below |
 | `ISOLATION_MIN_SEVERITY` | Isolate instances only at or above this score. Default `7.0` (High and up) |
+| `TRIAGE_RULES` | JSON suppression and routing rules (see below) |
 
 Slack rate limits (HTTP 429) and 5xx errors are retried with backoff, honouring `Retry-After`.
+
+## Suppression and routing
+
+Known-noisy findings can be dropped, and findings can go to different Slack channels by
+severity, account or instance tag. Rules are JSON in `TRIAGE_RULES` (the Terraform module builds
+it from the `triage_rules` variable):
+
+```json
+{
+  "suppress": [{"types": ["Recon:EC2/PortProbeUnprotectedPort"], "max_severity": 5}],
+  "routes": [{"name": "critical", "min_severity": 7, "webhook_parameter": "/security/slack-critical"}]
+}
+```
+
+Suppressed findings are logged but never notified or isolated. The first matching route wins;
+anything else uses the default webhook. See [docs/rules.md](docs/rules.md) for every option.
 
 ## Instance isolation
 
@@ -71,6 +88,7 @@ src/triage/
   slack.py     # Block Kit message
   delivery.py  # webhook lookup (env or SSM) and POST with retries
   remediation.py  # opt-in EC2 isolation into a quarantine security group
+  rules.py     # suppression and routing rules from TRIAGE_RULES
   handler.py   # Lambda entry point (triage.handler.lambda_handler)
 infra/         # Terraform: EventBridge rule, Lambda, IAM, logs
 tests/

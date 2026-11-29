@@ -3,8 +3,12 @@ data "aws_region" "current" {}
 data "aws_partition" "current" {}
 
 locals {
-  account_id        = data.aws_caller_identity.current.account_id
-  ssm_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.name}:${local.account_id}:parameter/${trimprefix(var.slack_webhook_parameter, "/")}"
+  account_id = data.aws_caller_identity.current.account_id
+  ssm_prefix = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.name}:${local.account_id}:parameter"
+  webhook_parameter_arns = [
+    for name in concat([var.slack_webhook_parameter], var.route_webhook_parameters) :
+    "${local.ssm_prefix}/${trimprefix(name, "/")}"
+  ]
 }
 
 # The function only needs the standard library and the runtime's boto3,
@@ -44,9 +48,9 @@ data "aws_iam_policy_document" "lambda" {
   }
 
   statement {
-    sid       = "ReadWebhook"
+    sid       = "ReadWebhooks"
     actions   = ["ssm:GetParameter"]
-    resources = [local.ssm_parameter_arn]
+    resources = local.webhook_parameter_arns
   }
 
   dynamic "statement" {
@@ -109,6 +113,7 @@ resource "aws_lambda_function" "triage" {
       MIN_SEVERITY            = tostring(var.min_severity)
       ISOLATION_MODE          = var.isolation_mode
       ISOLATION_MIN_SEVERITY  = tostring(var.isolation_min_severity)
+      TRIAGE_RULES            = jsonencode(var.triage_rules)
     }
   }
 

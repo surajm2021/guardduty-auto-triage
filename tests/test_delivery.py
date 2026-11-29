@@ -30,7 +30,7 @@ def http_error(code, retry_after=None):
 
 @pytest.fixture(autouse=True)
 def reset_cache(monkeypatch):
-    monkeypatch.setattr(delivery, "_cached_url", None)
+    monkeypatch.setattr(delivery, "_cache", {})
     monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
     monkeypatch.delenv("SLACK_WEBHOOK_PARAMETER", raising=False)
 
@@ -123,3 +123,17 @@ def test_handler_skips_findings_below_threshold(monkeypatch, make_event):
 
     assert result["notified"] is False
     assert posted == []
+
+
+def test_webhook_url_for_named_parameter(monkeypatch):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.test/env")
+    with mock_aws():
+        ssm = boto3.client("ssm", region_name="eu-west-1")
+        ssm.put_parameter(
+            Name="/team/slack", Value="https://hooks.slack.test/team", Type="SecureString"
+        )
+
+        assert webhook_url(ssm, parameter="/team/slack") == "https://hooks.slack.test/team"
+        assert webhook_url(ssm) == "https://hooks.slack.test/env"

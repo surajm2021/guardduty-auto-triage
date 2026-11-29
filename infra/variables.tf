@@ -43,6 +43,18 @@ variable "isolation_min_severity" {
   default     = 7
 }
 
+variable "triage_rules" {
+  description = "Suppression and routing rules passed to the function as TRIAGE_RULES (see docs/rules.md)."
+  type        = any
+  default     = {}
+}
+
+variable "route_webhook_parameters" {
+  description = "Extra SSM parameter names used by routes in triage_rules; the function may read these."
+  type        = list(string)
+  default     = []
+}
+
 variable "log_retention_days" {
   description = "CloudWatch Logs retention for the function."
   type        = number

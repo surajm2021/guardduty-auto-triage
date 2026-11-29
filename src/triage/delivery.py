@@ -9,32 +9,35 @@ import urllib.request
 
 logger = logging.getLogger(__name__)
 
-_cached_url: str | None = None
+# SSM parameter name -> webhook URL, cached for the life of the Lambda container.
+_cache: dict[str, str] = {}
 
 
 class DeliveryError(RuntimeError):
     pass
 
 
-def webhook_url(ssm_client=None) -> str:
-    """Webhook from SLACK_WEBHOOK_URL, or from the SSM parameter in SLACK_WEBHOOK_PARAMETER.
+def webhook_url(ssm_client=None, parameter: str | None = None) -> str:
+    """Resolve a webhook URL.
 
-    The SSM value is cached for the life of the Lambda container.
+    With `parameter`, read that SSM SecureString. Otherwise use SLACK_WEBHOOK_URL,
+    or the SSM parameter named in SLACK_WEBHOOK_PARAMETER. SSM values are cached.
     """
-    global _cached_url
-    if os.environ.get("SLACK_WEBHOOK_URL"):
-        return os.environ["SLACK_WEBHOOK_URL"]
-    if _cached_url:
-        return _cached_url
-    name = os.environ.get("SLACK_WEBHOOK_PARAMETER")
-    if not name:
-        raise DeliveryError("set SLACK_WEBHOOK_URL or SLACK_WEBHOOK_PARAMETER")
+    if parameter is None:
+        if os.environ.get("SLACK_WEBHOOK_URL"):
+            return os.environ["SLACK_WEBHOOK_URL"]
+        parameter = os.environ.get("SLACK_WEBHOOK_PARAMETER")
+        if not parameter:
+            raise DeliveryError("set SLACK_WEBHOOK_URL or SLACK_WEBHOOK_PARAMETER")
+    if parameter in _cache:
+        return _cache[parameter]
     if ssm_client is None:
         import boto3
 
         ssm_client = boto3.client("ssm")
-    _cached_url = ssm_client.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
-    return _cached_url
+    value = ssm_client.get_parameter(Name=parameter, WithDecryption=True)["Parameter"]["Value"]
+    _cache[parameter] = value
+    return value
 
 
 def post(url: str, payload: dict, attempts: int = 4, timeout: float = 10.0, sleep=time.sleep):
