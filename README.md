@@ -1,5 +1,7 @@
 # guardduty-auto-triage
 
+[![ci](https://github.com/surajm2021/guardduty-auto-triage/actions/workflows/ci.yml/badge.svg)](https://github.com/surajm2021/guardduty-auto-triage/actions/workflows/ci.yml)
+
 _Built and maintained with an AI coding agent (Claude, by Anthropic) under the direction of [@surajm2021](https://github.com/surajm2021)._
 
 Triage Amazon GuardDuty findings with EventBridge and Lambda.
@@ -22,8 +24,23 @@ and a link straight to the finding in the console.
 | `SLACK_WEBHOOK_PARAMETER` | Name of an SSM SecureString that holds the Slack webhook URL (recommended) |
 | `SLACK_WEBHOOK_URL` | Webhook URL in plain text; handy for testing |
 | `MIN_SEVERITY` | Only notify at or above this score. Default `4.0` (Medium and up) |
+| `ISOLATION_MODE` | `off`, `dry-run` (default) or `enforce`; see below |
+| `ISOLATION_MIN_SEVERITY` | Isolate instances only at or above this score. Default `7.0` (High and up) |
 
 Slack rate limits (HTTP 429) and 5xx errors are retried with backoff, honouring `Retry-After`.
+
+## Instance isolation
+
+For High and Critical findings on an EC2 instance, the function can move every network interface
+of the instance into a `guardduty-quarantine` security group with no inbound or outbound rules.
+The previous groups are saved in the `guardduty:previous-security-groups` tag so the change is
+easy to revert after the investigation.
+
+- `dry-run` (default) only reports what it would do, in the logs and in the Slack message.
+- `enforce` makes the change. Start with `dry-run` and watch it for a while first.
+- Security group changes don't drop connections that are already established. For an active
+  intrusion, follow up with a NACL change, a snapshot and stopping the instance.
+- If isolation fails, the Slack message still goes out and says so.
 
 ## Deploy
 
@@ -43,7 +60,8 @@ terraform apply
 
 Deploy it in each region where GuardDuty is enabled, or in the delegated administrator account
 if you aggregate findings there. The role can only write its own logs and read the one SSM
-parameter (plus `kms:Decrypt` on `webhook_kms_key_arn` if you use a customer managed key).
+parameter (plus `kms:Decrypt` on `webhook_kms_key_arn` if you use a customer managed key). EC2
+permissions are only added when `isolation_mode` is `dry-run` (describe only) or `enforce`.
 
 ## Layout
 
@@ -52,6 +70,7 @@ src/triage/
   finding.py   # parse the EventBridge event, severity bands, console URL
   slack.py     # Block Kit message
   delivery.py  # webhook lookup (env or SSM) and POST with retries
+  remediation.py  # opt-in EC2 isolation into a quarantine security group
   handler.py   # Lambda entry point (triage.handler.lambda_handler)
 infra/         # Terraform: EventBridge rule, Lambda, IAM, logs
 tests/

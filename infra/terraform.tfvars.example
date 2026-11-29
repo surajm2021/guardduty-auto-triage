@@ -1,5 +1,6 @@
 slack_webhook_parameter = "/security/slack-webhook"
 min_severity            = 4
+isolation_mode          = "dry-run"
 
 tags = {
   Project = "guardduty-auto-triage"

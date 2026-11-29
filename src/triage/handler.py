@@ -4,6 +4,8 @@ Environment:
   SLACK_WEBHOOK_URL         webhook URL (fine for testing)
   SLACK_WEBHOOK_PARAMETER   name of an SSM SecureString holding the webhook (recommended)
   MIN_SEVERITY              only notify at or above this score (default 4.0, i.e. Medium+)
+  ISOLATION_MODE            off | dry-run | enforce (default dry-run)
+  ISOLATION_MIN_SEVERITY    isolate instances at or above this score (default 7.0, High+)
   LOG_LEVEL                 default INFO
 """
 
@@ -12,20 +14,41 @@ import logging
 import os
 
 from triage.delivery import post, webhook_url
-from triage.finding import parse_event
+from triage.finding import Finding, parse_event
+from triage.remediation import describe, isolate_instance
 from triage.slack import build_message
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
+def contain(finding: Finding) -> dict | None:
+    """Run instance isolation when the finding qualifies; otherwise return None."""
+    mode = os.environ.get("ISOLATION_MODE", "dry-run")
+    threshold = float(os.environ.get("ISOLATION_MIN_SEVERITY", "7.0"))
+    if mode == "off" or finding.resource_type != "Instance" or finding.severity < threshold:
+        return None
+    import boto3
+
+    ec2 = boto3.client("ec2", region_name=finding.region)
+    try:
+        return isolate_instance(ec2, finding.resource_id, finding.id, mode=mode)
+    except Exception as exc:  # noqa: BLE001 - always still notify a human
+        logger.exception("isolation of %s failed", finding.resource_id)
+        return {"action": "failed", "mode": mode, "error": f"{type(exc).__name__}: {exc}"}
+
+
 def lambda_handler(event, context):
     finding = parse_event(event)
     threshold = float(os.environ.get("MIN_SEVERITY", "4.0"))
     notify = finding.severity >= threshold
+    containment = contain(finding)
 
     if notify:
-        post(webhook_url(), build_message(finding))
+        note = describe(containment) if containment else None
+        if containment and containment.get("action") == "failed":
+            note = f"Isolation failed: {containment['error']}"
+        post(webhook_url(), build_message(finding, containment=note))
 
     logger.info(
         json.dumps(
@@ -36,7 +59,13 @@ def lambda_handler(event, context):
                 "label": finding.label,
                 "resource": finding.resource_id,
                 "notified": notify,
+                "containment": containment,
             }
         )
     )
-    return {"finding_id": finding.id, "label": finding.label, "notified": notify}
+    return {
+        "finding_id": finding.id,
+        "label": finding.label,
+        "notified": notify,
+        "containment": containment,
+    }

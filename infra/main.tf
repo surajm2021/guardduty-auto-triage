@@ -58,6 +58,31 @@ data "aws_iam_policy_document" "lambda" {
       resources = [statement.value]
     }
   }
+
+  dynamic "statement" {
+    for_each = var.isolation_mode == "off" ? [] : [1]
+
+    content {
+      sid       = "DescribeForIsolation"
+      actions   = ["ec2:DescribeInstances", "ec2:DescribeSecurityGroups"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.isolation_mode == "enforce" ? [1] : []
+
+    content {
+      sid = "IsolateInstances"
+      actions = [
+        "ec2:CreateSecurityGroup",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:ModifyNetworkInterfaceAttribute",
+        "ec2:CreateTags",
+      ]
+      resources = ["*"]
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "lambda" {
@@ -82,6 +107,8 @@ resource "aws_lambda_function" "triage" {
     variables = {
       SLACK_WEBHOOK_PARAMETER = var.slack_webhook_parameter
       MIN_SEVERITY            = tostring(var.min_severity)
+      ISOLATION_MODE          = var.isolation_mode
+      ISOLATION_MIN_SEVERITY  = tostring(var.isolation_min_severity)
     }
   }
 

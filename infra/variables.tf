@@ -26,6 +26,23 @@ variable "min_severity" {
   }
 }
 
+variable "isolation_mode" {
+  description = "EC2 containment for high-severity instance findings: off, dry-run (log only) or enforce."
+  type        = string
+  default     = "dry-run"
+
+  validation {
+    condition     = contains(["off", "dry-run", "enforce"], var.isolation_mode)
+    error_message = "isolation_mode must be off, dry-run or enforce."
+  }
+}
+
+variable "isolation_min_severity" {
+  description = "Isolate instances only for findings at or above this score (7 = High and up)."
+  type        = number
+  default     = 7
+}
+
 variable "log_retention_days" {
   description = "CloudWatch Logs retention for the function."
   type        = number
