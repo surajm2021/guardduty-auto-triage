@@ -27,8 +27,19 @@ and a link straight to the finding in the console.
 | `ISOLATION_MODE` | `off`, `dry-run` (default) or `enforce`; see below |
 | `ISOLATION_MIN_SEVERITY` | Isolate instances only at or above this score. Default `7.0` (High and up) |
 | `TRIAGE_RULES` | JSON suppression and routing rules (see below) |
+| `DEDUP_TABLE` | DynamoDB table used to stop repeat notifications (created by Terraform when `enable_dedup = true`) |
+| `DEDUP_WINDOW_HOURS` | Re-notify an unchanged finding at most this often. Default `6` |
 
 Slack rate limits (HTTP 429) and 5xx errors are retried with backoff, honouring `Retry-After`.
+
+## Repeat findings
+
+GuardDuty re-publishes a finding each time it sees the activity again, so one noisy scanner can
+mean dozens of identical messages. With `DEDUP_TABLE` set, a finding is notified the first time,
+again straight away if its severity goes up, and otherwise at most once per
+`DEDUP_WINDOW_HOURS` as a reminder (the message says why it was re-sent). State is a small
+on-demand DynamoDB table with a 30-day TTL, written with conditional puts so two concurrent
+invocations can't both notify. Duplicates also skip isolation, which already ran the first time.
 
 ## Suppression and routing
 
@@ -89,6 +100,7 @@ src/triage/
   delivery.py  # webhook lookup (env or SSM) and POST with retries
   remediation.py  # opt-in EC2 isolation into a quarantine security group
   rules.py     # suppression and routing rules from TRIAGE_RULES
+  dedup.py     # DynamoDB-backed repeat-notification suppression
   handler.py   # Lambda entry point (triage.handler.lambda_handler)
 infra/         # Terraform: EventBridge rule, Lambda, IAM, logs
 tests/

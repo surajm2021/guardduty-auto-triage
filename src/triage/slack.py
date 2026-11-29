@@ -5,7 +5,9 @@ from triage.finding import Finding
 EMOJI = {"Critical": ":rotating_light:", "High": ":red_circle:", "Medium": ":large_orange_circle:"}
 
 
-def build_message(finding: Finding, containment: str | None = None) -> dict:
+def build_message(
+    finding: Finding, containment: str | None = None, reason: str | None = None
+) -> dict:
     emoji = EMOJI.get(finding.label, ":white_circle:")
     header = f"{emoji} {finding.label} GuardDuty finding ({finding.severity:g})"
     description = finding.description
@@ -39,7 +41,10 @@ def build_message(finding: Finding, containment: str | None = None) -> dict:
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"Seen {finding.count}x, last update {finding.updated_at} | "
+                    "text": (
+                        f"{reason.capitalize()} | " if reason and reason != "new finding" else ""
+                    )
+                    + f"Seen {finding.count}x, last update {finding.updated_at} | "
                     f"<{finding.console_url}|Open in GuardDuty>",
                 }
             ],

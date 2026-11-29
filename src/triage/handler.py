@@ -7,6 +7,8 @@ Environment:
   ISOLATION_MODE            off | dry-run | enforce (default dry-run)
   ISOLATION_MIN_SEVERITY    isolate instances at or above this score (default 7.0, High+)
   TRIAGE_RULES              JSON suppression/routing rules (see docs/rules.md)
+  DEDUP_TABLE               DynamoDB table for repeat-notification suppression (optional)
+  DEDUP_WINDOW_HOURS        re-notify an unchanged finding at most this often (default 6)
   LOG_LEVEL                 default INFO
 """
 
@@ -14,6 +16,7 @@ import json
 import logging
 import os
 
+from triage.dedup import decide, table_from_env
 from triage.delivery import post, webhook_url
 from triage.finding import Finding, parse_event
 from triage.remediation import describe, isolate_instance
@@ -62,12 +65,20 @@ def lambda_handler(event, context):
             "label": finding.label,
             "suppressed": True,
             "notified": False,
+            "dedup": None,
             "containment": None,
         }
 
     threshold = float(os.environ.get("MIN_SEVERITY", "4.0"))
     notify = finding.severity >= threshold
-    containment = contain(finding)
+    dedup_reason = None
+    table = table_from_env() if notify else None
+    if table is not None:
+        decision = decide(table, finding)
+        notify, dedup_reason = decision.notify, decision.reason
+
+    duplicate = dedup_reason is not None and not notify
+    containment = None if duplicate else contain(finding)
     route = None
 
     if notify:
@@ -75,7 +86,7 @@ def lambda_handler(event, context):
         if containment and containment.get("action") == "failed":
             note = f"Isolation failed: {containment['error']}"
         url, route = destination(finding, rules)
-        post(url, build_message(finding, containment=note))
+        post(url, build_message(finding, containment=note, reason=dedup_reason))
 
     logger.info(
         json.dumps(
@@ -87,6 +98,7 @@ def lambda_handler(event, context):
                 "resource": finding.resource_id,
                 "notified": notify,
                 "route": route,
+                "dedup": dedup_reason,
                 "containment": containment,
             }
         )
@@ -97,5 +109,6 @@ def lambda_handler(event, context):
         "suppressed": False,
         "notified": notify,
         "route": route,
+        "dedup": dedup_reason,
         "containment": containment,
     }

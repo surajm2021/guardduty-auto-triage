@@ -19,6 +19,28 @@ data "archive_file" "lambda" {
   output_path = "${path.module}/build/lambda.zip"
 }
 
+resource "aws_dynamodb_table" "dedup" {
+  count = var.enable_dedup ? 1 : 0
+
+  name         = "${var.name}-dedup"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "finding_id"
+
+  attribute {
+    name = "finding_id"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expires_at"
+    enabled        = true
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
+}
+
 resource "aws_cloudwatch_log_group" "lambda" {
   name              = "/aws/lambda/${var.name}"
   retention_in_days = var.log_retention_days
@@ -60,6 +82,16 @@ data "aws_iam_policy_document" "lambda" {
       sid       = "DecryptWebhook"
       actions   = ["kms:Decrypt"]
       resources = [statement.value]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_dedup ? [1] : []
+
+    content {
+      sid       = "DedupState"
+      actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+      resources = [aws_dynamodb_table.dedup[0].arn]
     }
   }
 
@@ -114,6 +146,8 @@ resource "aws_lambda_function" "triage" {
       ISOLATION_MODE          = var.isolation_mode
       ISOLATION_MIN_SEVERITY  = tostring(var.isolation_min_severity)
       TRIAGE_RULES            = jsonencode(var.triage_rules)
+      DEDUP_TABLE             = var.enable_dedup ? aws_dynamodb_table.dedup[0].name : ""
+      DEDUP_WINDOW_HOURS      = tostring(var.dedup_window_hours)
     }
   }
 

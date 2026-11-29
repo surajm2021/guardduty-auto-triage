@@ -55,6 +55,18 @@ variable "route_webhook_parameters" {
   default     = []
 }
 
+variable "enable_dedup" {
+  description = "Create a DynamoDB table and stop repeat notifications for the same finding."
+  type        = bool
+  default     = true
+}
+
+variable "dedup_window_hours" {
+  description = "Re-notify an unchanged finding at most this often."
+  type        = number
+  default     = 6
+}
+
 variable "log_retention_days" {
   description = "CloudWatch Logs retention for the function."
   type        = number

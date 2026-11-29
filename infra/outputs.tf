@@ -12,3 +12,8 @@ output "event_rule_arn" {
   description = "ARN of the EventBridge rule that forwards GuardDuty findings."
   value       = aws_cloudwatch_event_rule.findings.arn
 }
+
+output "dedup_table_name" {
+  description = "DynamoDB table that tracks notified findings (null when dedup is disabled)."
+  value       = var.enable_dedup ? aws_dynamodb_table.dedup[0].name : null
+}
