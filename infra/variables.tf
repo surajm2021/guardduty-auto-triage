@@ -37,6 +37,23 @@ variable "isolation_mode" {
   }
 }
 
+variable "credential_mode" {
+  description = "Containment for leaked or misused access keys: off, dry-run (log only) or enforce (deactivate user keys, revoke role sessions)."
+  type        = string
+  default     = "dry-run"
+
+  validation {
+    condition     = contains(["off", "dry-run", "enforce"], var.credential_mode)
+    error_message = "credential_mode must be off, dry-run or enforce."
+  }
+}
+
+variable "credential_min_severity" {
+  description = "Contain credentials only for findings at or above this score (7 = High and up)."
+  type        = number
+  default     = 7
+}
+
 variable "isolation_min_severity" {
   description = "Isolate instances only for findings at or above this score (7 = High and up)."
   type        = number

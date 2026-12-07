@@ -6,6 +6,8 @@ Environment:
   MIN_SEVERITY              only notify at or above this score (default 4.0, i.e. Medium+)
   ISOLATION_MODE            off | dry-run | enforce (default dry-run)
   ISOLATION_MIN_SEVERITY    isolate instances at or above this score (default 7.0, High+)
+  CREDENTIAL_MODE           off | dry-run | enforce for leaked access keys (default dry-run)
+  CREDENTIAL_MIN_SEVERITY   contain credentials at or above this score (default 7.0, High+)
   TRIAGE_RULES              JSON suppression/routing rules (see docs/rules.md)
   DEDUP_TABLE               DynamoDB table for repeat-notification suppression (optional)
   DEDUP_WINDOW_HOURS        re-notify an unchanged finding at most this often (default 6)
@@ -16,10 +18,13 @@ import json
 import logging
 import os
 
+from triage.credentials import contain_credentials
+from triage.credentials import describe as describe_credentials
 from triage.dedup import decide, table_from_env
 from triage.delivery import post, webhook_url
 from triage.finding import Finding, parse_event
-from triage.remediation import describe, isolate_instance
+from triage.remediation import describe as describe_isolation
+from triage.remediation import isolate_instance
 from triage.rules import Rules, from_env
 from triage.slack import build_message
 
@@ -27,20 +32,60 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
+def _guarded(kind: str, mode: str, resource: str, action) -> dict:
+    """Run a containment action; failures are reported, never raised, so a human is still told."""
+    try:
+        result = action()
+    except Exception as exc:  # noqa: BLE001 - always still notify a human
+        logger.exception("%s containment of %s failed", kind, resource)
+        result = {"action": "failed", "mode": mode, "error": f"{type(exc).__name__}: {exc}"}
+    result["kind"] = kind
+    return result
+
+
 def contain(finding: Finding) -> dict | None:
-    """Run instance isolation when the finding qualifies; otherwise return None."""
-    mode = os.environ.get("ISOLATION_MODE", "dry-run")
-    threshold = float(os.environ.get("ISOLATION_MIN_SEVERITY", "7.0"))
-    if mode == "off" or finding.resource_type != "Instance" or finding.severity < threshold:
-        return None
+    """Isolate instances or contain credentials when the finding qualifies; otherwise None."""
     import boto3
 
-    ec2 = boto3.client("ec2", region_name=finding.region)
-    try:
-        return isolate_instance(ec2, finding.resource_id, finding.id, mode=mode)
-    except Exception as exc:  # noqa: BLE001 - always still notify a human
-        logger.exception("isolation of %s failed", finding.resource_id)
-        return {"action": "failed", "mode": mode, "error": f"{type(exc).__name__}: {exc}"}
+    if finding.resource_type == "Instance":
+        mode = os.environ.get("ISOLATION_MODE", "dry-run")
+        threshold = float(os.environ.get("ISOLATION_MIN_SEVERITY", "7.0"))
+        if mode == "off" or finding.severity < threshold:
+            return None
+        ec2 = boto3.client("ec2", region_name=finding.region)
+        return _guarded(
+            "instance",
+            mode,
+            finding.resource_id,
+            lambda: isolate_instance(ec2, finding.resource_id, finding.id, mode=mode),
+        )
+
+    if finding.resource_type == "AccessKey":
+        mode = os.environ.get("CREDENTIAL_MODE", "dry-run")
+        threshold = float(os.environ.get("CREDENTIAL_MIN_SEVERITY", "7.0"))
+        if mode == "off" or finding.severity < threshold:
+            return None
+        details = finding.resource_details.get("accessKeyDetails", {})
+        iam = boto3.client("iam")
+        return _guarded(
+            "credentials",
+            mode,
+            finding.resource_id,
+            lambda: contain_credentials(iam, details, finding.id, mode=mode),
+        )
+
+    return None
+
+
+def containment_note(result: dict | None) -> str | None:
+    if not result:
+        return None
+    if result.get("action") == "failed":
+        label = "Isolation" if result.get("kind") == "instance" else "Credential containment"
+        return f"{label} failed: {result['error']}"
+    if result.get("kind") == "instance":
+        return describe_isolation(result)
+    return describe_credentials(result)
 
 
 def destination(finding: Finding, rules: Rules) -> tuple[str, str]:
@@ -82,9 +127,7 @@ def lambda_handler(event, context):
     route = None
 
     if notify:
-        note = describe(containment) if containment else None
-        if containment and containment.get("action") == "failed":
-            note = f"Isolation failed: {containment['error']}"
+        note = containment_note(containment)
         url, route = destination(finding, rules)
         post(url, build_message(finding, containment=note, reason=dedup_reason))
 

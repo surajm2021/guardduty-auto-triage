@@ -33,6 +33,7 @@ class Finding:
     count: int
     updated_at: str
     resource_tags: dict = field(default_factory=dict, compare=False, hash=False)
+    resource_details: dict = field(default_factory=dict, compare=False, hash=False)
 
     @property
     def label(self) -> str:
@@ -80,6 +81,7 @@ def parse_event(event: dict) -> Finding:
         count=int(d.get("service", {}).get("count", 1)),
         updated_at=d.get("updatedAt", ""),
         resource_tags=_resource_tags(resource),
+        resource_details=resource,
     )
 
 

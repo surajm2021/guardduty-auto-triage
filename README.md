@@ -2,8 +2,6 @@
 
 [![ci](https://github.com/surajm2021/guardduty-auto-triage/actions/workflows/ci.yml/badge.svg)](https://github.com/surajm2021/guardduty-auto-triage/actions/workflows/ci.yml)
 
-_Built and maintained with an AI coding agent (Claude, by Anthropic) under the direction of [@surajm2021](https://github.com/surajm2021)._
-
 Triage Amazon GuardDuty findings with EventBridge and Lambda.
 
 The function parses each finding, maps its score to GuardDuty's severity bands and builds a Slack
@@ -26,11 +24,29 @@ and a link straight to the finding in the console.
 | `MIN_SEVERITY` | Only notify at or above this score. Default `4.0` (Medium and up) |
 | `ISOLATION_MODE` | `off`, `dry-run` (default) or `enforce`; see below |
 | `ISOLATION_MIN_SEVERITY` | Isolate instances only at or above this score. Default `7.0` (High and up) |
+| `CREDENTIAL_MODE` | `off`, `dry-run` (default) or `enforce` for access key findings; see below |
+| `CREDENTIAL_MIN_SEVERITY` | Contain credentials only at or above this score. Default `7.0` |
 | `TRIAGE_RULES` | JSON suppression and routing rules (see below) |
 | `DEDUP_TABLE` | DynamoDB table used to stop repeat notifications (created by Terraform when `enable_dedup = true`) |
 | `DEDUP_WINDOW_HOURS` | Re-notify an unchanged finding at most this often. Default `6` |
 
 Slack rate limits (HTTP 429) and 5xx errors are retried with backoff, honouring `Retry-After`.
+
+## Credential containment
+
+For High and Critical findings about an access key (for example
+`UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS`):
+
+| Credential | What `enforce` does |
+|------------|---------------------|
+| IAM user key (`AKIA...`) | Sets the key to **Inactive** (not deleted, so it can be re-enabled) and tags the user with the finding ID |
+| Role session (`ASIA...`) | Adds the `AWSRevokeOlderSessions` inline policy to the role, denying every action to sessions issued before now. The workload recovers as soon as it re-assumes the role |
+| Root | Nothing automatic; the message asks for manual action |
+
+`dry-run` (default) reports what it would do. Rotate the key or fix the leak, then remove the
+revoke policy or re-enable the key once the investigation is done. The Terraform module only
+grants `iam:UpdateAccessKey`, `iam:TagUser` and `iam:PutRolePolicy` when `credential_mode` is
+`enforce`, scoped to users and roles in the same account.
 
 ## Repeat findings
 
@@ -99,6 +115,7 @@ src/triage/
   slack.py     # Block Kit message
   delivery.py  # webhook lookup (env or SSM) and POST with retries
   remediation.py  # opt-in EC2 isolation into a quarantine security group
+  credentials.py  # opt-in access key deactivation and role session revocation
   rules.py     # suppression and routing rules from TRIAGE_RULES
   dedup.py     # DynamoDB-backed repeat-notification suppression
   handler.py   # Lambda entry point (triage.handler.lambda_handler)
@@ -120,3 +137,7 @@ pytest
 ## License
 
 MIT
+
+---
+
+_Built by AI agent._

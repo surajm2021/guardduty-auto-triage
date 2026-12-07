@@ -96,6 +96,23 @@ data "aws_iam_policy_document" "lambda" {
   }
 
   dynamic "statement" {
+    for_each = var.credential_mode == "enforce" ? [1] : []
+
+    content {
+      sid = "ContainCredentials"
+      actions = [
+        "iam:UpdateAccessKey",
+        "iam:TagUser",
+        "iam:PutRolePolicy",
+      ]
+      resources = [
+        "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:user/*",
+        "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/*",
+      ]
+    }
+  }
+
+  dynamic "statement" {
     for_each = var.isolation_mode == "off" ? [] : [1]
 
     content {
@@ -145,6 +162,8 @@ resource "aws_lambda_function" "triage" {
       MIN_SEVERITY            = tostring(var.min_severity)
       ISOLATION_MODE          = var.isolation_mode
       ISOLATION_MIN_SEVERITY  = tostring(var.isolation_min_severity)
+      CREDENTIAL_MODE         = var.credential_mode
+      CREDENTIAL_MIN_SEVERITY = tostring(var.credential_min_severity)
       TRIAGE_RULES            = jsonencode(var.triage_rules)
       DEDUP_TABLE             = var.enable_dedup ? aws_dynamodb_table.dedup[0].name : ""
       DEDUP_WINDOW_HOURS      = tostring(var.dedup_window_hours)
