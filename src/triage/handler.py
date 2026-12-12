@@ -8,6 +8,8 @@ Environment:
   ISOLATION_MIN_SEVERITY    isolate instances at or above this score (default 7.0, High+)
   CREDENTIAL_MODE           off | dry-run | enforce for leaked access keys (default dry-run)
   CREDENTIAL_MIN_SEVERITY   contain credentials at or above this score (default 7.0, High+)
+  S3_MODE                   off | dry-run | enforce for publicly exposed buckets (default dry-run)
+  S3_MIN_SEVERITY           contain buckets at or above this score (default 7.0, High+)
   TRIAGE_RULES              JSON suppression/routing rules (see docs/rules.md)
   DEDUP_TABLE               DynamoDB table for repeat-notification suppression (optional)
   DEDUP_WINDOW_HOURS        re-notify an unchanged finding at most this often (default 6)
@@ -26,6 +28,8 @@ from triage.finding import Finding, parse_event
 from triage.remediation import describe as describe_isolation
 from triage.remediation import isolate_instance
 from triage.rules import Rules, from_env
+from triage.s3 import contain_bucket
+from triage.s3 import describe as describe_bucket
 from triage.slack import build_message
 
 logger = logging.getLogger()
@@ -44,7 +48,7 @@ def _guarded(kind: str, mode: str, resource: str, action) -> dict:
 
 
 def contain(finding: Finding) -> dict | None:
-    """Isolate instances or contain credentials when the finding qualifies; otherwise None."""
+    """Isolate instances, contain credentials or block public buckets when the finding qualifies."""
     import boto3
 
     if finding.resource_type == "Instance":
@@ -74,17 +78,41 @@ def contain(finding: Finding) -> dict | None:
             lambda: contain_credentials(iam, details, finding.id, mode=mode),
         )
 
+    if finding.resource_type == "S3Bucket":
+        mode = os.environ.get("S3_MODE", "dry-run")
+        threshold = float(os.environ.get("S3_MIN_SEVERITY", "7.0"))
+        if mode == "off" or finding.severity < threshold:
+            return None
+        s3 = boto3.client("s3", region_name=finding.region)
+        return _guarded(
+            "s3",
+            mode,
+            finding.resource_id,
+            lambda: contain_bucket(
+                s3, finding.type, finding.resource_details, finding.id, mode=mode
+            ),
+        )
+
     return None
+
+
+FAILURE_LABELS = {
+    "instance": "Isolation",
+    "credentials": "Credential containment",
+    "s3": "Bucket containment",
+}
 
 
 def containment_note(result: dict | None) -> str | None:
     if not result:
         return None
     if result.get("action") == "failed":
-        label = "Isolation" if result.get("kind") == "instance" else "Credential containment"
+        label = FAILURE_LABELS.get(result.get("kind"), "Containment")
         return f"{label} failed: {result['error']}"
     if result.get("kind") == "instance":
         return describe_isolation(result)
+    if result.get("kind") == "s3":
+        return describe_bucket(result)
     return describe_credentials(result)
 
 

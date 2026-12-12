@@ -9,6 +9,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once i
 
 ### Added
 
+- Public bucket containment (`S3_MODE`, default `dry-run`; Terraform `s3_mode` and
+  `s3_min_severity`): for High and Critical public-exposure findings, turn on S3 Block Public Access
+  for the bucket, saving its previous settings and the finding ID in tags and keeping existing tags.
+  Buckets tagged `guardduty-triage:allow-public = true` are skipped. S3 read permissions are granted
+  in `dry-run`, write permissions only in `enforce`.
 - Credential containment for access key findings (`CREDENTIAL_MODE`, default `dry-run`): deactivate
   IAM user keys and tag the user, or revoke older sessions of a role with the
   `AWSRevokeOlderSessions` policy; root findings ask for manual action.

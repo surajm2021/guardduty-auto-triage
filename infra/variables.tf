@@ -54,6 +54,28 @@ variable "credential_min_severity" {
   default     = 7
 }
 
+variable "s3_mode" {
+  description = "Containment for publicly exposed S3 buckets: off, dry-run (log only) or enforce (turn on Block Public Access for the bucket)."
+  type        = string
+  default     = "dry-run"
+
+  validation {
+    condition     = contains(["off", "dry-run", "enforce"], var.s3_mode)
+    error_message = "s3_mode must be off, dry-run or enforce."
+  }
+}
+
+variable "s3_min_severity" {
+  description = "Contain buckets only for findings at or above this score (7 = High and up)."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.s3_min_severity >= 1 && var.s3_min_severity <= 10
+    error_message = "s3_min_severity must be between 1 and 10."
+  }
+}
+
 variable "isolation_min_severity" {
   description = "Isolate instances only for findings at or above this score (7 = High and up)."
   type        = number

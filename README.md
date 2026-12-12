@@ -7,8 +7,8 @@
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 **Turn Amazon GuardDuty findings into actionable Slack alerts, and contain the dangerous ones
-automatically: isolate compromised EC2 instances and shut off leaked AWS credentials, with dry-run
-as the default.**
+automatically: isolate compromised EC2 instances, shut off leaked AWS credentials and close S3
+buckets that were opened to the public, with dry-run as the default.**
 
 GuardDuty is good at spotting threats and bad at telling the right person about them. Findings sit
 in the console, the default email integration is noisy, and nothing happens at 3 a.m. when an
@@ -48,6 +48,7 @@ Seen 3x, last update 2026-11-24T03:12:45Z | Open in GuardDuty
 - [Repeat findings](#repeat-findings)
 - [Instance isolation](#instance-isolation)
 - [Credential containment](#credential-containment)
+- [Public bucket containment](#public-bucket-containment)
 - [IAM permissions](#iam-permissions)
 - [Terraform reference](#terraform-reference)
 - [Testing end to end](#testing-end-to-end)
@@ -75,6 +76,9 @@ Seen 3x, last update 2026-11-24T03:12:45Z | Open in GuardDuty
   the previous groups saved in a tag for easy rollback.
 - **Credential containment** (opt-in): deactivate a leaked IAM user access key, or revoke every
   existing session of a role.
+- **Public bucket containment** (opt-in): turn S3 Block Public Access back on for a bucket that
+  GuardDuty reports as publicly exposed, keeping its previous settings in a tag, with an opt-out
+  tag for buckets that are public on purpose.
 - **Dry-run by default** for every containment action, so you can see exactly what it would do
   before letting it act.
 - **Least-privilege Terraform**: IAM permissions are added only for the modes you enable.
@@ -92,6 +96,7 @@ flowchart LR
     L -->|"Block Kit message"| SL["Slack channels<br/>default + routes"]
     L -.->|"isolation_mode = enforce"| EC2["EC2<br/>quarantine security group"]
     L -.->|"credential_mode = enforce"| IAM["IAM<br/>deactivate key /<br/>revoke role sessions"]
+    L -.->|"s3_mode = enforce"| S3["S3<br/>Block Public Access<br/>on the bucket"]
     L --> CW["CloudWatch Logs<br/>structured JSON"]
 ```
 
@@ -113,9 +118,11 @@ flowchart TB
     D -->|"notify"| C{"Containment<br/>applies?"}
     C -->|"Instance finding,<br/>high enough"| ISO["Isolate instance<br/>(dry-run or enforce)"]
     C -->|"AccessKey finding,<br/>high enough"| CRED["Contain credentials<br/>(dry-run or enforce)"]
+    C -->|"S3Bucket exposure finding,<br/>high enough"| BKT["Block public access<br/>(dry-run or enforce)"]
     C -->|"no"| R
     ISO --> R["Pick route:<br/>first matching rule,<br/>else default webhook"]
     CRED --> R
+    BKT --> R
     R --> M["Post Slack message<br/>with containment result"]
 ```
 
@@ -151,7 +158,7 @@ terraform apply
 # 3. send a test finding (see "Testing end to end")
 ```
 
-Both containment modes start in `dry-run`. Leave them there for a week or two, read what the
+All three containment modes start in `dry-run`. Leave them there for a week or two, read what the
 function says it would have done, then switch to `enforce` if you're comfortable.
 
 ## Configuration
@@ -168,6 +175,8 @@ hand when running the function another way.
 | `ISOLATION_MIN_SEVERITY` | `7.0` | Isolate only at or above this score |
 | `CREDENTIAL_MODE` | `dry-run` | `off`, `dry-run` or `enforce` for access key findings |
 | `CREDENTIAL_MIN_SEVERITY` | `7.0` | Contain credentials only at or above this score |
+| `S3_MODE` | `dry-run` | `off`, `dry-run` or `enforce` for publicly exposed bucket findings |
+| `S3_MIN_SEVERITY` | `7.0` | Contain buckets only at or above this score |
 | `TRIAGE_RULES` | `{}` | JSON suppression and routing rules |
 | `DEDUP_TABLE` | | DynamoDB table name; dedup is off when unset |
 | `DEDUP_WINDOW_HOURS` | `6` | Re-notify an unchanged finding at most this often |
@@ -264,6 +273,44 @@ For Critical and High findings about an access key (for example
 After the investigation, rotate the key or fix the leak, then re-enable the key or remove the
 revoke policy. `dry-run` reports what it would do without touching IAM.
 
+## Public bucket containment
+
+For High and Critical findings that say a bucket is reachable by the public:
+
+| Finding type | Meaning |
+|--------------|---------|
+| `Policy:S3/BucketAnonymousAccessGranted` | A bucket policy or ACL grants access to anyone on the internet |
+| `Policy:S3/BucketPublicAccessGranted` | A bucket policy or ACL grants access to all AWS users |
+| `Policy:S3/BucketBlockPublicAccessDisabled` | Block Public Access was turned off for the bucket |
+
+`enforce` turns on all four S3 Block Public Access settings for that bucket. That overrides any
+public ACL or bucket policy without deleting or editing them, so no data or configuration is lost.
+Before changing anything, the function:
+
+1. reads the bucket's tags and **skips** it if it carries `guardduty-triage:allow-public = true`
+   (for static website origins and other buckets that are public on purpose);
+2. reports `already-blocked` and changes nothing if all four settings are already on;
+3. saves the current settings in the `guardduty:previous-public-access-block` tag (for example
+   `BlockPublicAcls=true IgnorePublicAcls=true BlockPublicPolicy=false RestrictPublicBuckets=false`,
+   or `none`), and the finding ID in `guardduty:public-access-blocked-by-finding`, keeping every
+   existing tag.
+
+To undo it, restore the four settings recorded in the tag:
+
+```bash
+aws s3api get-bucket-tagging --bucket acme-customer-exports
+aws s3api put-public-access-block --bucket acme-customer-exports \
+  --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=false,RestrictPublicBuckets=false
+```
+
+Other S3 findings (unusual access patterns, possible exfiltration) and the account-level
+`Policy:S3/AccountBlockPublicAccessDisabled` are reported with a "manual action needed" note rather
+than acted on, because the right response depends on who is accessing the data and why.
+
+`Policy:S3/BucketBlockPublicAccessDisabled` is usually Low severity, so it is only contained if you
+lower `S3_MIN_SEVERITY` and the EventBridge `min_severity` to include it.
+
 ## IAM permissions
 
 The Terraform module builds the function's policy from the modes you choose:
@@ -277,8 +324,10 @@ The Terraform module builds the function's policy from the modes you choose:
 | `ec2:DescribeInstances`, `ec2:DescribeSecurityGroups` | `isolation_mode` is `dry-run` or `enforce` | `*` (describe calls can't be scoped) |
 | `ec2:CreateSecurityGroup`, `ec2:RevokeSecurityGroupEgress`, `ec2:ModifyNetworkInterfaceAttribute`, `ec2:CreateTags` | `isolation_mode = "enforce"` | `*` |
 | `iam:UpdateAccessKey`, `iam:TagUser`, `iam:PutRolePolicy` | `credential_mode = "enforce"` | Users and roles in the same account |
+| `s3:GetBucketPublicAccessBlock`, `s3:GetBucketTagging` | `s3_mode` is `dry-run` or `enforce` | Buckets |
+| `s3:PutBucketPublicAccessBlock`, `s3:PutBucketTagging` | `s3_mode = "enforce"` | Buckets |
 
-With both modes `off` and dedup disabled, the function can only write logs and read its webhook.
+With every containment mode `off` and dedup disabled, the function can only write logs and read its webhook.
 
 ## Terraform reference
 
@@ -294,6 +343,8 @@ With both modes `off` and dedup disabled, the function can only write logs and r
 | `isolation_min_severity` | `number` | `7` | Isolate only at or above this score |
 | `credential_mode` | `string` | `"dry-run"` | `off`, `dry-run` or `enforce` |
 | `credential_min_severity` | `number` | `7` | Contain credentials only at or above this score |
+| `s3_mode` | `string` | `"dry-run"` | `off`, `dry-run` or `enforce` for publicly exposed buckets |
+| `s3_min_severity` | `number` | `7` | Contain buckets only at or above this score (1 to 10) |
 | `triage_rules` | `any` | `{}` | Suppression and routing rules (see [docs/rules.md](docs/rules.md)) |
 | `route_webhook_parameters` | `list(string)` | `[]` | Extra SSM parameters used by routes |
 | `enable_dedup` | `bool` | `true` | Create the DynamoDB table and suppress repeats |
@@ -320,7 +371,8 @@ DETECTOR=$(aws guardduty list-detectors --query 'DetectorIds[0]' --output text)
 aws guardduty create-sample-findings --detector-id "$DETECTOR" \
   --finding-types \
     "UnauthorizedAccess:EC2/SSHBruteForce" \
-    "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS"
+    "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS" \
+    "Policy:S3/BucketAnonymousAccessGranted"
 ```
 
 Within a minute or two you should see the Slack messages, and the function's decisions in its log
@@ -379,7 +431,8 @@ guardduty-auto-triage/
 │   ├── slack.py        # Block Kit message
 │   ├── delivery.py     # webhook lookup (env or SSM) and POST with retries
 │   ├── remediation.py  # EC2 isolation into a quarantine security group
-│   └── credentials.py  # access key deactivation and role session revocation
+│   ├── credentials.py  # access key deactivation and role session revocation
+│   └── s3.py           # Block Public Access for publicly exposed buckets
 ├── infra/              # Terraform: EventBridge rule, Lambda, IAM, logs, DynamoDB
 ├── docs/rules.md       # suppression and routing reference
 └── tests/
@@ -401,13 +454,14 @@ CI runs ruff, pytest and `terraform fmt`/`validate` on every push and pull reque
 
 ## Security considerations
 
-- **Automated containment can cause outages.** Isolating an instance or revoking a role's sessions
-  interrupts whatever depends on it. That is why both default to `dry-run` and only act on High
-  and Critical findings. Review a few weeks of dry-run output before enabling `enforce`.
+- **Automated containment can cause outages.** Isolating an instance, revoking a role's sessions
+  or blocking public access to a bucket interrupts whatever depends on it. That is why every mode
+  defaults to `dry-run` and only acts on High and Critical findings. Review a few weeks of dry-run output before enabling `enforce`.
 - **The webhook URL is a secret.** Anyone with it can post to the channel. Keep it in an SSM
   SecureString, not in Terraform variables or plain environment variables.
 - **Containment is reversible by design.** Keys are deactivated, not deleted; security groups are
-  saved in a tag; the revoke policy only denies sessions issued before it was added.
+  saved in a tag; the revoke policy only denies sessions issued before it was added; a bucket's
+  previous Block Public Access settings are saved in a tag.
 - **Least privilege.** The function's write permissions exist only for the modes you enable, and
   IAM write actions are limited to the same account.
 
@@ -415,7 +469,6 @@ CI runs ruff, pytest and `terraform fmt`/`validate` on every push and pull reque
 
 Planned work, roughly in order:
 
-- [ ] Remediate public S3 bucket findings
 - [ ] Jira ticket creation for High and Critical findings
 - [ ] Cross-account containment from the delegated administrator
 - [ ] CloudWatch metrics in Embedded Metric Format
@@ -426,6 +479,7 @@ Planned work, roughly in order:
 - [ ] Forensic EBS snapshots before isolation
 - [ ] EKS findings: cordon the node and label the pod
 - [ ] Malware Protection findings
+- [ ] Account-level Block Public Access findings
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 

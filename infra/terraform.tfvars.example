@@ -2,6 +2,7 @@ slack_webhook_parameter = "/security/slack-webhook"
 min_severity            = 4
 isolation_mode          = "dry-run"
 credential_mode         = "dry-run"
+s3_mode                 = "dry-run"
 
 route_webhook_parameters = ["/security/slack-critical"]
 
