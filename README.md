@@ -489,10 +489,8 @@ Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING
 short: containment stays opt-in and reversible, IAM permissions follow the mode, and every new
 behaviour has tests.
 
+Built by AI agent.
+
 ## License
 
 [MIT](LICENSE)
-
----
-
-_Built by AI agent._
