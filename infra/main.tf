@@ -9,6 +9,21 @@ locals {
     for name in concat([var.slack_webhook_parameter], var.route_webhook_parameters) :
     "${local.ssm_prefix}/${trimprefix(name, "/")}"
   ]
+
+  jira_enabled = var.jira_base_url != null
+
+  jira_settings = {
+    JIRA_BASE_URL              = var.jira_base_url != null ? var.jira_base_url : ""
+    JIRA_PROJECT_KEY           = var.jira_project_key != null ? var.jira_project_key : ""
+    JIRA_CREDENTIALS_PARAMETER = var.jira_credentials_parameter != null ? var.jira_credentials_parameter : ""
+    JIRA_ISSUE_TYPE            = var.jira_issue_type
+    JIRA_MIN_SEVERITY          = tostring(var.jira_min_severity)
+    JIRA_LABELS                = join(",", var.jira_labels)
+    JIRA_SET_PRIORITY          = tostring(var.jira_set_priority)
+  }
+
+  # Only set the JIRA_* variables when Jira is turned on.
+  jira_environment = { for name, value in local.jira_settings : name => value if local.jira_enabled }
 }
 
 # The function only needs the standard library and the runtime's boto3,
@@ -73,6 +88,16 @@ data "aws_iam_policy_document" "lambda" {
     sid       = "ReadWebhooks"
     actions   = ["ssm:GetParameter"]
     resources = local.webhook_parameter_arns
+  }
+
+  dynamic "statement" {
+    for_each = local.jira_enabled ? [1] : []
+
+    content {
+      sid       = "ReadJiraCredentials"
+      actions   = ["ssm:GetParameter"]
+      resources = ["${local.ssm_prefix}/${trimprefix(var.jira_credentials_parameter, "/")}"]
+    }
   }
 
   dynamic "statement" {
@@ -177,7 +202,7 @@ resource "aws_lambda_function" "triage" {
   memory_size      = 128
 
   environment {
-    variables = {
+    variables = merge({
       SLACK_WEBHOOK_PARAMETER = var.slack_webhook_parameter
       MIN_SEVERITY            = tostring(var.min_severity)
       ISOLATION_MODE          = var.isolation_mode
@@ -189,6 +214,13 @@ resource "aws_lambda_function" "triage" {
       TRIAGE_RULES            = jsonencode(var.triage_rules)
       DEDUP_TABLE             = var.enable_dedup ? aws_dynamodb_table.dedup[0].name : ""
       DEDUP_WINDOW_HOURS      = tostring(var.dedup_window_hours)
+    }, local.jira_environment)
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !local.jira_enabled || (var.jira_project_key != null && var.jira_credentials_parameter != null)
+      error_message = "jira_base_url needs jira_project_key and jira_credentials_parameter as well."
     }
   }
 

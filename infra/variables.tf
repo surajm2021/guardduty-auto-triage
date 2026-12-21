@@ -119,3 +119,60 @@ variable "tags" {
     Project = "guardduty-auto-triage"
   }
 }
+
+variable "jira_base_url" {
+  description = "Jira Cloud site, e.g. https://acme.atlassian.net. Leave null to turn Jira tickets off."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.jira_base_url == null || can(regex("^https://[^/]+/?$", var.jira_base_url))
+    error_message = "jira_base_url must be an https:// site URL with no path, e.g. https://acme.atlassian.net."
+  }
+}
+
+variable "jira_project_key" {
+  description = "Project key for GuardDuty tickets, e.g. SEC."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.jira_project_key == null || can(regex("^[A-Z][A-Z0-9_]+$", var.jira_project_key))
+    error_message = "jira_project_key must be an uppercase Jira project key such as SEC."
+  }
+}
+
+variable "jira_credentials_parameter" {
+  description = "SSM SecureString holding {\"email\": \"...\", \"api_token\": \"...\"} for the Jira API."
+  type        = string
+  default     = null
+}
+
+variable "jira_issue_type" {
+  description = "Issue type to create."
+  type        = string
+  default     = "Task"
+}
+
+variable "jira_min_severity" {
+  description = "Create tickets only for findings at or above this score (7 = High and up)."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.jira_min_severity >= 1 && var.jira_min_severity <= 10
+    error_message = "jira_min_severity must be between 1 and 10."
+  }
+}
+
+variable "jira_labels" {
+  description = "Labels added to every ticket (a severity-<band> label is always added)."
+  type        = list(string)
+  default     = ["guardduty"]
+}
+
+variable "jira_set_priority" {
+  description = "Map severity bands to Jira priorities Highest/High/Medium/Low (the project must use those names)."
+  type        = bool
+  default     = false
+}

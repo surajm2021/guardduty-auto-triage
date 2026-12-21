@@ -9,6 +9,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once i
 
 ### Added
 
+- Jira tickets (opt-in via `jira_base_url`): new findings at or above `jira_min_severity` (default 7)
+  open a Jira Cloud issue with an ADF description, severity labels and optional priority, linked from
+  the Slack alert. Credentials come from an SSM SecureString; Jira failures are reported in the alert
+  and never block it.
 - Public bucket containment (`S3_MODE`, default `dry-run`; Terraform `s3_mode` and
   `s3_min_severity`): for High and Critical public-exposure findings, turn on S3 Block Public Access
   for the bucket, saving its previous settings and the finding ID in tags and keeping existing tags.

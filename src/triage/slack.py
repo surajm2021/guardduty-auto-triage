@@ -6,7 +6,10 @@ EMOJI = {"Critical": ":rotating_light:", "High": ":red_circle:", "Medium": ":lar
 
 
 def build_message(
-    finding: Finding, containment: str | None = None, reason: str | None = None
+    finding: Finding,
+    containment: str | None = None,
+    reason: str | None = None,
+    ticket: dict | None = None,
 ) -> dict:
     emoji = EMOJI.get(finding.label, ":white_circle:")
     header = f"{emoji} {finding.label} GuardDuty finding ({finding.severity:g})"
@@ -35,6 +38,12 @@ def build_message(
         blocks.append(
             {"type": "section", "text": {"type": "mrkdwn", "text": f":shield: {containment}"}}
         )
+    if ticket and ticket.get("key"):
+        text = f":ticket: Jira <{ticket['url']}|{ticket['key']}>"
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
+    elif ticket and ticket.get("error"):
+        text = f":warning: Jira ticket could not be created: {ticket['error'][:300]}"
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
     blocks.append(
         {
             "type": "context",

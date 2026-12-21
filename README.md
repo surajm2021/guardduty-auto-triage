@@ -49,6 +49,7 @@ Seen 3x, last update 2026-11-24T03:12:45Z | Open in GuardDuty
 - [Instance isolation](#instance-isolation)
 - [Credential containment](#credential-containment)
 - [Public bucket containment](#public-bucket-containment)
+- [Jira tickets](#jira-tickets)
 - [IAM permissions](#iam-permissions)
 - [Terraform reference](#terraform-reference)
 - [Testing end to end](#testing-end-to-end)
@@ -79,6 +80,8 @@ Seen 3x, last update 2026-11-24T03:12:45Z | Open in GuardDuty
 - **Public bucket containment** (opt-in): turn S3 Block Public Access back on for a bucket that
   GuardDuty reports as publicly exposed, keeping its previous settings in a tag, with an opt-out
   tag for buckets that are public on purpose.
+- **Jira tickets** (opt-in) for High and Critical findings, linked from the Slack alert, so serious
+  findings are tracked to closure instead of scrolling away.
 - **Dry-run by default** for every containment action, so you can see exactly what it would do
   before letting it act.
 - **Least-privilege Terraform**: IAM permissions are added only for the modes you enable.
@@ -97,6 +100,7 @@ flowchart LR
     L -.->|"isolation_mode = enforce"| EC2["EC2<br/>quarantine security group"]
     L -.->|"credential_mode = enforce"| IAM["IAM<br/>deactivate key /<br/>revoke role sessions"]
     L -.->|"s3_mode = enforce"| S3["S3<br/>Block Public Access<br/>on the bucket"]
+    L -.->|"jira_base_url set"| JIRA["Jira Cloud<br/>new issue for<br/>High and Critical"]
     L --> CW["CloudWatch Logs<br/>structured JSON"]
 ```
 
@@ -123,7 +127,10 @@ flowchart TB
     ISO --> R["Pick route:<br/>first matching rule,<br/>else default webhook"]
     CRED --> R
     BKT --> R
-    R --> M["Post Slack message<br/>with containment result"]
+    R --> JT{"New finding at or above<br/>JIRA_MIN_SEVERITY?"}
+    JT -->|"yes"| JI["Open Jira issue"]
+    JT -->|"no"| M
+    JI --> M["Post Slack message<br/>with containment result<br/>and ticket link"]
 ```
 
 Severity bands follow GuardDuty's own:
@@ -180,6 +187,13 @@ hand when running the function another way.
 | `TRIAGE_RULES` | `{}` | JSON suppression and routing rules |
 | `DEDUP_TABLE` | | DynamoDB table name; dedup is off when unset |
 | `DEDUP_WINDOW_HOURS` | `6` | Re-notify an unchanged finding at most this often |
+| `JIRA_BASE_URL` | | Jira Cloud site, e.g. `https://acme.atlassian.net`; Jira is off when unset |
+| `JIRA_PROJECT_KEY` | | Project for the issues, e.g. `SEC` |
+| `JIRA_CREDENTIALS_PARAMETER` | | SSM SecureString holding `{"email": "...", "api_token": "..."}` |
+| `JIRA_ISSUE_TYPE` | `Task` | Issue type to create |
+| `JIRA_MIN_SEVERITY` | `7.0` | Ticket only findings at or above this score |
+| `JIRA_LABELS` | `guardduty` | Comma-separated labels; `severity-<band>` is always added |
+| `JIRA_SET_PRIORITY` | `false` | Map Critical/High/Medium/Low to Highest/High/Medium/Low |
 
 Slack rate limits (HTTP 429) and server errors (5xx) are retried with backoff, honouring the
 `Retry-After` header.
@@ -311,6 +325,44 @@ than acted on, because the right response depends on who is accessing the data a
 `Policy:S3/BucketBlockPublicAccessDisabled` is usually Low severity, so it is only contained if you
 lower `S3_MIN_SEVERITY` and the EventBridge `min_severity` to include it.
 
+## Jira tickets
+
+Slack gets attention; a ticket gets follow-up. With Jira configured, every **new** High or
+Critical finding also opens an issue through the Jira Cloud REST API, and the Slack alert links
+to it:
+
+```text
+🎫 Jira SEC-142
+```
+
+The issue's summary is `[GuardDuty High 8] <finding title>`. Its description, in Atlassian Document
+Format, lists the finding type, resource, account, region, severity and finding ID, then the
+description and a link to the finding in the GuardDuty console. Labels are `guardduty` (or your
+`jira_labels`) plus `severity-high` / `severity-critical`, so a Jira filter or dashboard can pick
+them up.
+
+```hcl
+jira_base_url              = "https://acme.atlassian.net"
+jira_project_key           = "SEC"
+jira_credentials_parameter = "/security/jira"
+```
+
+```bash
+aws ssm put-parameter --name /security/jira --type SecureString \
+  --value '{"email": "secops-bot@example.com", "api_token": "<API token>"}'
+```
+
+- **One ticket per finding.** Tickets are only created for new findings, so with deduplication on
+  (the default), reminders and severity increases don't open duplicates. Without deduplication,
+  every notification of a qualifying finding opens one.
+- **Never blocks the alert.** If Jira is down, rate-limited past three retries, or rejects the
+  request, the Slack message still goes out with a note saying the ticket couldn't be created, and
+  the error is in the log line.
+- **Credentials.** Use an API token for a dedicated bot account with permission to create issues in
+  that project only. The token lives in SSM, and the function's role can read only that parameter.
+- **Priorities.** `jira_set_priority = true` maps bands to Jira's default priority names. Leave it
+  off if your project uses different ones.
+
 ## IAM permissions
 
 The Terraform module builds the function's policy from the modes you choose:
@@ -320,6 +372,7 @@ The Terraform module builds the function's policy from the modes you choose:
 | `logs:CreateLogStream`, `logs:PutLogEvents` | always | The function's own log group |
 | `ssm:GetParameter` | always | The default webhook parameter and `route_webhook_parameters` |
 | `kms:Decrypt` | `webhook_kms_key_arn` is set | That key |
+| `ssm:GetParameter` | `jira_base_url` is set | The Jira credentials parameter |
 | `dynamodb:GetItem`, `dynamodb:PutItem` | `enable_dedup = true` | The dedup table |
 | `ec2:DescribeInstances`, `ec2:DescribeSecurityGroups` | `isolation_mode` is `dry-run` or `enforce` | `*` (describe calls can't be scoped) |
 | `ec2:CreateSecurityGroup`, `ec2:RevokeSecurityGroupEgress`, `ec2:ModifyNetworkInterfaceAttribute`, `ec2:CreateTags` | `isolation_mode = "enforce"` | `*` |
@@ -345,6 +398,13 @@ With every containment mode `off` and dedup disabled, the function can only writ
 | `credential_min_severity` | `number` | `7` | Contain credentials only at or above this score |
 | `s3_mode` | `string` | `"dry-run"` | `off`, `dry-run` or `enforce` for publicly exposed buckets |
 | `s3_min_severity` | `number` | `7` | Contain buckets only at or above this score (1 to 10) |
+| `jira_base_url` | `string` | `null` | Jira Cloud site URL; `null` turns tickets off |
+| `jira_project_key` | `string` | `null` | Project key for tickets (required with `jira_base_url`) |
+| `jira_credentials_parameter` | `string` | `null` | SSM SecureString with the Jira email and API token (required with `jira_base_url`) |
+| `jira_issue_type` | `string` | `"Task"` | Issue type to create |
+| `jira_min_severity` | `number` | `7` | Ticket only findings at or above this score |
+| `jira_labels` | `list(string)` | `["guardduty"]` | Labels on every ticket |
+| `jira_set_priority` | `bool` | `false` | Map severity bands to Jira priorities |
 | `triage_rules` | `any` | `{}` | Suppression and routing rules (see [docs/rules.md](docs/rules.md)) |
 | `route_webhook_parameters` | `list(string)` | `[]` | Extra SSM parameters used by routes |
 | `enable_dedup` | `bool` | `true` | Create the DynamoDB table and suppress repeats |
@@ -432,7 +492,8 @@ guardduty-auto-triage/
 │   ├── delivery.py     # webhook lookup (env or SSM) and POST with retries
 │   ├── remediation.py  # EC2 isolation into a quarantine security group
 │   ├── credentials.py  # access key deactivation and role session revocation
-│   └── s3.py           # Block Public Access for publicly exposed buckets
+│   ├── s3.py           # Block Public Access for publicly exposed buckets
+│   └── jira.py         # Jira Cloud issues for serious findings
 ├── infra/              # Terraform: EventBridge rule, Lambda, IAM, logs, DynamoDB
 ├── docs/rules.md       # suppression and routing reference
 └── tests/
@@ -469,7 +530,6 @@ CI runs ruff, pytest and `terraform fmt`/`validate` on every push and pull reque
 
 Planned work, roughly in order:
 
-- [ ] Jira ticket creation for High and Critical findings
 - [ ] Cross-account containment from the delegated administrator
 - [ ] CloudWatch metrics in Embedded Metric Format
 - [ ] Sample finding fixtures for each finding family
@@ -479,6 +539,7 @@ Planned work, roughly in order:
 - [ ] Forensic EBS snapshots before isolation
 - [ ] EKS findings: cordon the node and label the pod
 - [ ] Malware Protection findings
+- [ ] Comment on the existing Jira ticket when a finding escalates or recurs
 - [ ] Account-level Block Public Access findings
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).

@@ -15,6 +15,11 @@ triage_rules = {
   ]
 }
 
+# Optional: open a Jira ticket for High and Critical findings.
+# jira_base_url              = "https://acme.atlassian.net"
+# jira_project_key           = "SEC"
+# jira_credentials_parameter = "/security/jira" # SecureString: {"email": "...", "api_token": "..."}
+
 tags = {
   Project = "guardduty-auto-triage"
   Owner   = "security"

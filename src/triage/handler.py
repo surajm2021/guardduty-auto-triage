@@ -13,6 +13,7 @@ Environment:
   TRIAGE_RULES              JSON suppression/routing rules (see docs/rules.md)
   DEDUP_TABLE               DynamoDB table for repeat-notification suppression (optional)
   DEDUP_WINDOW_HOURS        re-notify an unchanged finding at most this often (default 6)
+  JIRA_*                    optional Jira tickets for serious findings (see triage/jira.py)
   LOG_LEVEL                 default INFO
 """
 
@@ -25,6 +26,7 @@ from triage.credentials import describe as describe_credentials
 from triage.dedup import decide, table_from_env
 from triage.delivery import post, webhook_url
 from triage.finding import Finding, parse_event
+from triage.jira import ticket as jira_ticket
 from triage.remediation import describe as describe_isolation
 from triage.remediation import isolate_instance
 from triage.rules import Rules, from_env
@@ -153,11 +155,13 @@ def lambda_handler(event, context):
     duplicate = dedup_reason is not None and not notify
     containment = None if duplicate else contain(finding)
     route = None
+    ticket = None
 
     if notify:
+        ticket = jira_ticket(finding, dedup_reason)
         note = containment_note(containment)
         url, route = destination(finding, rules)
-        post(url, build_message(finding, containment=note, reason=dedup_reason))
+        post(url, build_message(finding, containment=note, reason=dedup_reason, ticket=ticket))
 
     logger.info(
         json.dumps(
@@ -171,6 +175,7 @@ def lambda_handler(event, context):
                 "route": route,
                 "dedup": dedup_reason,
                 "containment": containment,
+                "ticket": ticket,
             }
         )
     )
@@ -182,4 +187,5 @@ def lambda_handler(event, context):
         "route": route,
         "dedup": dedup_reason,
         "containment": containment,
+        "ticket": ticket,
     }
